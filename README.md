@@ -69,6 +69,8 @@ You need Node.js 18 or newer and an [OpenRouter](https://openrouter.ai) API key 
 /plugin install llm-council@lucas-tools
 ```
 
+Skills only (any agent): `npx skills add lucas-saldanha-werneck/llm-council`
+
 Then give the script your key. Either set it in the environment you start Claude Code from:
 
 ```bash
