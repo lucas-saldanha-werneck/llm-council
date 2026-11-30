@@ -30,7 +30,8 @@ function swap(from, to) {
   }
   code = code.replace(from, to);
 }
-code = code.replace(/^#!.*\n/, "");
+// A Windows checkout may have CRLF line ends; "." never matches "\r", so normalize first.
+code = code.replace(/\r\n/g, "\n").replace(/^#!.*\n/, "");
 // Whole-line comments are dropped to keep the script's logic under the marketplace's 20 KB guideline
 // (council.mjs has no multi-line string with a line that starts with //). A short header replaces them.
 code = code.split("\n").filter(l => !/^\s*\/\//.test(l)).join("\n");
