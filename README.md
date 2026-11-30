@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/lucas-saldanha-werneck/llm-council/actions/workflows/test.yml/badge.svg)](https://github.com/lucas-saldanha-werneck/llm-council/actions/workflows/test.yml)
 [![License](https://img.shields.io/github/license/lucas-saldanha-werneck/llm-council)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.3.7-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.8-blue)](CHANGELOG.md)
 [![cross-review score](https://img.shields.io/badge/cross--review%20score-98.8%20A-brightgreen)](https://github.com/NVIDIA/SkillEvaluator)
 [![llm-council score](https://img.shields.io/badge/llm--council%20score-98.8%20A-brightgreen)](https://github.com/NVIDIA/SkillEvaluator)
 [![plugin score (proposal)](https://img.shields.io/badge/plugin%20score%20(proposal)-98.8%20A-brightgreen)](https://github.com/NVIDIA/SkillEvaluator/issues/508)
@@ -139,7 +139,11 @@ Environment variables:
 | `LLM_COUNCIL_MODELS` | Comma-separated model ids. Replaces `council`. |
 | `LLM_COUNCIL_CHAIRMAN` | Model id. Replaces `chairman`. |
 | `LLM_COUNCIL_DIR` | Folder for `config.json`, `.env` and `sessions/`. Default `~/.config/llm-council`. |
+| `LLM_COUNCIL_SAVE_DIR` | Folder for transcripts. Replaces `<LLM_COUNCIL_DIR>/sessions`. |
 | `LLM_COUNCIL_API_URL` | Chat completions URL. Default OpenRouter's. Must be https (plain http only for localhost); a host other than openrouter.ai gets a warning, since your key is sent there. The tests point it at a local fake server. |
+
+The options `--models <id,id,...>`, `--chairman <id>` and `--save-dir <folder>` do the same as
+`LLM_COUNCIL_MODELS`, `LLM_COUNCIL_CHAIRMAN` and `LLM_COUNCIL_SAVE_DIR`, and win over them.
 
 `node skills/llm-council/scripts/council.mjs --show-config` prints the config in effect.
 
@@ -260,6 +264,16 @@ saved" line in place of the path.
 
 Your config, key file and transcripts stay in `~/.config/llm-council/`. Delete that folder to
 remove them.
+
+## Agensi package
+
+`scripts/build-agensi.sh` builds `dist/agensi/llm-council.zip` for the Agensi marketplace: the
+skill text in `agensi/SKILL.md` plus a standalone `scripts/council.mjs` generated from the
+plugin's `council.mjs`. The standalone copy has the default config embedded, takes the key only
+from `OPENROUTER_API_KEY`, and reads or writes no file unless given `--question-file` or
+`--save-dir`, because the marketplace runs each script alone from a temp file. cross-review is
+not in the package: it needs the Codex CLI and calls a second script. `agensi/LISTING.md` holds
+the text for the submit form.
 
 ## Tests
 
