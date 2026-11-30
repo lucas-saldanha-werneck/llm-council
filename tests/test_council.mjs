@@ -7,7 +7,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -840,4 +840,98 @@ test("LC-11: SIGKILL on cross-review still stops Codex and its grandchildren", {
   } });
   const pid = Number(fs.readFileSync(path.join(fc.dir, "grandchild.pid"), "utf8"));
   assert.ok(await waitFor(() => !alive(pid), 5000), "Codex's grandchild was stopped");
+});
+
+// ---------- Agensi package: the standalone script built from council.mjs ----------
+
+const BUILD = path.join(ROOT, "scripts", "build-agensi.mjs");
+// Builds the standalone script into an empty folder, alone, as the marketplace runs it.
+function buildStandalone() {
+  const dir = tmpDir();
+  const out = path.join(dir, "council.mjs");
+  execFileSync(process.execPath, [BUILD, out], { stdio: "pipe" });
+  return { dir, out };
+}
+// Runs the standalone script piped into node (no file path at all), with an empty HOME.
+function runPiped(script, args, env, input) {
+  return new Promise(resolve => {
+    const home = env.HOME || tmpDir();
+    const clean = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, ...env };
+    const child = execFile(process.execPath, ["--input-type=module", "-", ...args], { env: clean, timeout: 30000 },
+      (err, stdout, stderr) => resolve({ code: err ? (err.code ?? err.signal) : 0, stdout, stderr }));
+    child.stdin.end(fs.readFileSync(script));
+  });
+}
+const listAll = d => fs.readdirSync(d, { recursive: true }).sort();
+
+test("Agensi: the standalone script has the config embedded and no code-host link", () => {
+  const { out } = buildStandalone();
+  const code = fs.readFileSync(out, "utf8");
+  assert.match(code, /const STANDALONE = true;/);
+  assert.match(code, /const EMBEDDED_CONFIG = \{"council":/);
+  assert.doesNotMatch(code, /github\.com/i);
+  assert.ok(Buffer.byteLength(code) < 25000);
+});
+
+test("Agensi: no key -> exit 2 with a short message, nothing written", async () => {
+  const { dir, out } = buildStandalone();
+  const home = tmpDir();
+  const r = await runPiped(out, ["hello"], { HOME: home });
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /no OpenRouter API key found\. Nothing was sent/);
+  assert.doesNotMatch(r.stderr, /\.env|\.config/);
+  assert.deepEqual(listAll(home), []);
+  assert.deepEqual(listAll(dir), ["council.mjs"]);
+});
+
+test("Agensi: a full run writes no file and ignores config files on disk", async () => {
+  const { dir, out } = buildStandalone();
+  const home = tmpDir();
+  // Neither file may be read by the standalone script.
+  fs.mkdirSync(path.join(home, ".config", "llm-council"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".config", "llm-council", "config.json"), JSON.stringify({ council: [] }));
+  fs.writeFileSync(path.join(home, ".config", "llm-council", ".env"), "OPENROUTER_API_KEY=file-key\n");
+  fs.writeFileSync(path.join(dir, "config.json"), "not json");
+  const before = [...listAll(home)];
+  const srv = await startServer();
+  // Piped into node, stdin carries the script, so the question comes from a file.
+  const qf = path.join(tmpDir(), "q.txt");
+  fs.writeFileSync(qf, "Which is best?");
+  const r = await runPiped(out, ["--question-file", qf], {
+    HOME: home, LLM_COUNCIL_API_URL: srv.url, OPENROUTER_API_KEY: "env-key",
+  });
+  await srv.close();
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(srv.requests.length, 9);
+  assert.equal(srv.requests[0].headers.authorization, "Bearer env-key");
+  assert.equal(srv.requests[0].body.messages[1].content, "Which is best?");
+  assert.match(r.stdout, /FINAL SYNTHESIS/);
+  assert.match(r.stdout, /No transcript saved \(use --save-dir/);
+  assert.deepEqual(listAll(home), before);
+  assert.deepEqual(listAll(dir), ["config.json", "council.mjs"]);
+});
+
+test("Agensi: --models, --chairman and --save-dir work in the standalone script", async () => {
+  const { out } = buildStandalone();
+  const save = path.join(tmpDir(), "kept");
+  const srv = await startServer();
+  const r = await runPiped(out, ["--models", "openai/gpt-5.6-terra,x-ai/grok-4.5", "--chairman", "c/chair",
+    "--save-dir", save, "q"], { LLM_COUNCIL_API_URL: srv.url, OPENROUTER_API_KEY: "k" });
+  await srv.close();
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(srv.requests.length, 5);
+  assert.equal(srv.requests.at(-1).body.model, "c/chair");
+  assert.equal(fs.readdirSync(save).length, 1);
+  assert.match(r.stdout, /Full transcript: /);
+});
+
+test("plugin: --models and --chairman override the config, and an option without a value is refused", async () => {
+  const r = await run(["--models", "a/one,b/two", "--chairman", "c/three", "--show-config"], { LLM_COUNCIL_DIR: tmpDir() });
+  assert.equal(r.code, 0, r.stderr);
+  const cfg = JSON.parse(r.stdout);
+  assert.deepEqual(cfg.council, [{ model: "a/one" }, { model: "b/two" }]);
+  assert.deepEqual(cfg.chairman, { model: "c/three" });
+  const bad = await run(["--chairman", "--dry-run", "q"], { LLM_COUNCIL_DIR: tmpDir() });
+  assert.equal(bad.code, 1);
+  assert.match(bad.stderr, /--chairman needs a value/);
 });

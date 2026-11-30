@@ -3,11 +3,12 @@
 // Stage 1: every council model answers the question independently (parallel).
 // Stage 2: each model reviews and ranks the anonymized answers (parallel).
 // Stage 3: the chairman synthesizes everything into one final answer.
-// Idea from Andrej Karpathy's llm-council: https://github.com/karpathy/llm-council
+// Idea from Andrej Karpathy's llm-council project.
 //
-// Usage: node council.mjs [--dry-run] --question-file <file>   (use - to read stdin)
-//        node council.mjs [--dry-run] "your question"
+// Usage: node council.mjs [options] --question-file <file>   (use - to read stdin)
+//        node council.mjs [options] "your question"
 //        node council.mjs --show-config
+// Options: --dry-run, --models <id,id,...>, --chairman <id>, --save-dir <folder>
 
 import fs from "node:fs";
 import path from "node:path";
@@ -15,9 +16,34 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
+// scripts/build-agensi.mjs replaces the next two lines to make the standalone copy: it runs alone from
+// a temp file, with the default config embedded, and reads or writes no file unless the user asks.
+const STANDALONE = false;
+const EMBEDDED_CONFIG = null;
+
+// ---------- Options that take a value (removed from argv before the question is read) ----------
+const argv = process.argv.slice(2);
+function takeOption(name) {
+  const i = argv.indexOf(name);
+  if (i === -1) return undefined;
+  const v = argv[i + 1];
+  if (v === undefined || v.startsWith("--")) {
+    console.error(`ERROR: ${name} needs a value.`);
+    process.exit(1);
+  }
+  argv.splice(i, 2);
+  return v;
+}
+const OPT_MODELS = takeOption("--models");
+const OPT_CHAIRMAN = takeOption("--chairman");
+const OPT_SAVE_DIR = takeOption("--save-dir");
+
 const SKILL_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const USER_DIR = process.env.LLM_COUNCIL_DIR || path.join(os.homedir(), ".config", "llm-council");
-const SESSIONS_DIR = path.join(USER_DIR, "sessions");
+const USER_DIR = STANDALONE ? null
+  : process.env.LLM_COUNCIL_DIR || path.join(os.homedir(), ".config", "llm-council");
+// Standalone: transcripts only when the user names a folder.
+const SAVE_DIR = OPT_SAVE_DIR || process.env.LLM_COUNCIL_SAVE_DIR;
+const SESSIONS_DIR = SAVE_DIR ? path.resolve(SAVE_DIR) : (USER_DIR ? path.join(USER_DIR, "sessions") : null);
 const API_URL = process.env.LLM_COUNCIL_API_URL || "https://openrouter.ai/api/v1/chat/completions";
 
 // The API key goes to API_URL: only over https, except to this machine (the tests' fake server).
@@ -50,20 +76,23 @@ function readJson(file) {
 }
 
 function loadConfig() {
-  const cfg = readJson(path.join(SKILL_DIR, "config.json"));
-  const user = readJson(path.join(USER_DIR, "config.json"));
+  const cfg = STANDALONE ? structuredClone(EMBEDDED_CONFIG) : readJson(path.join(SKILL_DIR, "config.json"));
+  if (!cfg) {
+    console.error(`ERROR: default config not found at ${path.join(SKILL_DIR, "config.json")}.`);
+    process.exit(1);
+  }
+  const user = STANDALONE ? null : readJson(path.join(USER_DIR, "config.json"));
   if (user) {
     for (const [k, v] of Object.entries(user)) {
       cfg[k] = (k === "max_tokens" && v && typeof v === "object") ? { ...cfg.max_tokens, ...v } : v;
     }
   }
-  if (process.env.LLM_COUNCIL_MODELS) {
-    cfg.council = process.env.LLM_COUNCIL_MODELS.split(",").map(s => s.trim()).filter(Boolean)
-      .map(model => ({ model }));
+  const models = OPT_MODELS || process.env.LLM_COUNCIL_MODELS;
+  if (models) {
+    cfg.council = models.split(",").map(s => s.trim()).filter(Boolean).map(model => ({ model }));
   }
-  if (process.env.LLM_COUNCIL_CHAIRMAN) {
-    cfg.chairman = { model: process.env.LLM_COUNCIL_CHAIRMAN.trim() };
-  }
+  const chairman = (OPT_CHAIRMAN || process.env.LLM_COUNCIL_CHAIRMAN || "").trim();
+  if (chairman) cfg.chairman = { model: chairman };
   if (!Array.isArray(cfg.council) || cfg.council.length < 2 || !cfg.chairman?.model) {
     console.error("ERROR: config needs at least 2 council models and a chairman model.");
     process.exit(1);
@@ -73,13 +102,13 @@ function loadConfig() {
 const CONFIG = loadConfig();
 
 // ---------- CLI ----------
-const argv = process.argv.slice(2);
 if (argv.includes("--show-config")) {
-  console.log(JSON.stringify({ ...CONFIG, user_dir: USER_DIR }, null, 2));
+  console.log(JSON.stringify({ ...CONFIG, user_dir: USER_DIR, sessions_dir: SESSIONS_DIR }, null, 2));
   process.exit(0);
 }
-const USAGE = 'Usage: node council.mjs [--dry-run] --question-file <file>   (use - to read stdin)\n' +
-  '       node council.mjs [--dry-run] "your question"\n       node council.mjs --show-config';
+const USAGE = 'Usage: node council.mjs [options] --question-file <file>   (use - to read stdin)\n' +
+  '       node council.mjs [options] "your question"\n       node council.mjs --show-config\n' +
+  'Options: --dry-run, --models <id,id,...>, --chairman <id>, --save-dir <folder>';
 const DRY_RUN = argv.includes("--dry-run");
 const rest = argv.filter(a => a !== "--dry-run");
 let question;
@@ -107,6 +136,7 @@ if (!question) {
 // ---------- API key: env var first, then <user dir>/.env ----------
 function loadApiKey() {
   if (process.env.OPENROUTER_API_KEY) return process.env.OPENROUTER_API_KEY.trim();
+  if (STANDALONE) return null;
   const envFile = path.join(USER_DIR, ".env");
   if (fs.existsSync(envFile)) {
     // Anchored at the start of a line, so a commented-out old key ("# OPENROUTER_API_KEY=...") is skipped.
@@ -116,6 +146,14 @@ function loadApiKey() {
   return null;
 }
 const API_KEY = DRY_RUN ? "dry" : loadApiKey();
+if (!API_KEY && STANDALONE) {
+  console.error(
+    "ERROR: no OpenRouter API key found. Nothing was sent.\n" +
+    "Set the OPENROUTER_API_KEY environment variable to your own OpenRouter key and run again.\n" +
+    "Create a key at https://openrouter.ai/keys (the account needs credits)."
+  );
+  process.exit(2);
+}
 if (!API_KEY) {
   console.error(
     "ERROR: no OpenRouter API key found.\n" +
@@ -129,13 +167,16 @@ if (!API_KEY) {
 }
 
 // ---------- Transcript folder: check it before any paid call ----------
-try {
-  fs.mkdirSync(SESSIONS_DIR, { recursive: true, mode: 0o700 });
-  fs.accessSync(SESSIONS_DIR, fs.constants.W_OK);
-} catch (e) {
-  console.error(`ERROR: cannot save transcripts in ${SESSIONS_DIR}: ${e.message}\n` +
-    "Nothing was sent to OpenRouter. Fix the folder or set LLM_COUNCIL_DIR to a writable folder.");
-  process.exit(4);
+if (SESSIONS_DIR) {
+  try {
+    fs.mkdirSync(SESSIONS_DIR, { recursive: true, mode: 0o700 });
+    fs.accessSync(SESSIONS_DIR, fs.constants.W_OK);
+  } catch (e) {
+    console.error(`ERROR: cannot save transcripts in ${SESSIONS_DIR}: ${e.message}\n` +
+      "Nothing was sent to OpenRouter. Fix the folder or set " +
+      (SAVE_DIR ? "--save-dir" : "LLM_COUNCIL_DIR") + " to a writable folder.");
+    process.exit(4);
+  }
 }
 
 // ---------- OpenRouter call with fallback ----------
@@ -308,6 +349,7 @@ function transcriptText(s) {
 // never overwrite each other. Later saves rewrite that same file. A failed save is reported, but the
 // paid result is still printed.
 function saveTranscript(s) {
+  if (!SESSIONS_DIR) return; // standalone without --save-dir: nothing is written
   const text = transcriptText(s);
   if (transcriptPath) {
     try { fs.writeFileSync(transcriptPath, text); transcriptError = null; } catch (e) { transcriptError = e; }
@@ -361,7 +403,8 @@ if (answers.length < 2) {
   // Keep the answers already paid for.
   saveTranscript({ status: "Council aborted: fewer than 2 members answered.", labeled, failed });
   console.error("\nERROR: fewer than 2 members answered; council aborted.");
-  if (transcriptPath && !transcriptError) console.error(`Partial transcript: ${transcriptPath}`);
+  if (!SESSIONS_DIR) console.error("No transcript saved (use --save-dir <folder> to keep one).");
+  else if (transcriptPath && !transcriptError) console.error(`Partial transcript: ${transcriptPath}`);
   else console.error(`Partial transcript not saved: ${transcriptError?.message}`);
   process.exit(3);
 }
@@ -441,7 +484,8 @@ if (board.length) {
 }
 out.push(rankingNote);
 let where;
-if (!transcriptError) where = `Full transcript: ${transcriptPath}`;
+if (!SESSIONS_DIR) where = "No transcript saved (use --save-dir <folder> to keep one)";
+else if (!transcriptError) where = `Full transcript: ${transcriptPath}`;
 else {
   console.error(`\nERROR: transcript not saved: ${transcriptError.message}`);
   where = `Transcript not saved: ${transcriptError.message}` +

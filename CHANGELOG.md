@@ -2,6 +2,11 @@
 
 All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`.
 
+## 0.3.8 (2026-11-30)
+
+- Council: new `--models`, `--chairman` and `--save-dir` options (same as `LLM_COUNCIL_MODELS`, `LLM_COUNCIL_CHAIRMAN`, and a transcript folder). A missing default config now gives a clear error.
+- New Agensi package: `scripts/build-agensi.sh` builds `dist/agensi/llm-council.zip` with a standalone council script generated from `council.mjs` (config embedded, no file read or written unless asked). cross-review is not in it: it needs the Codex CLI and a second script.
+
 ## 0.3.7 (2026-11-15)
 
 - Tests: every temp folder is removed when the suite ends, and the fake Codex and its grandchild are killed; a new test runs the suite in its own temp folder and checks that nothing is left. The plugin code is unchanged (a timeout, SIGTERM and SIGKILL already stop Codex's whole process group).
