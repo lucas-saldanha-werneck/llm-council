@@ -2,6 +2,10 @@
 
 All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`.
 
+## 0.4.0 (2026-12-06)
+
+Shorter skills, same behaviour. llm-council SKILL.md went from 7,167 to about 4,500 characters and cross-review from 5,459 to about 3,500: the Purpose, Instructions, Prerequisites, Limitations, Troubleshooting and Examples sections repeated the body and are gone. All stops, exit-code handling, the read-only Codex rule and the merge table are unchanged. No script changed.
+
 ## 0.3.8 (2026-11-30)
 
 - Council: new `--models`, `--chairman` and `--save-dir` options (same as `LLM_COUNCIL_MODELS`, `LLM_COUNCIL_CHAIRMAN`, and a transcript folder). A missing default config now gives a clear error.
